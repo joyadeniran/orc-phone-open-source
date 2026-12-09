@@ -58,3 +58,15 @@ test('GitHub client verifies pinned main and exact returned reference, never for
  assert.equal(requests.at(-1).url,'https://api.github.com/repos/demo/lab/git/refs');assert.deepEqual(requests.at(-1).body,{ref:'refs/heads/orc/demo',sha});
  await assert.rejects(()=>git.execute({...p,repository:'other/repo'}));await assert.rejects(()=>git.execute({...p,branch:'main'}));await assert.rejects(()=>git.execute({...p,kind:'merge'}));
 });
+test('a refused write is reported as refused, with the reason, and never as done',async()=>{
+ const failing=createAgent({git:{repository,prepareBranch:async branch=>({kind:'branch',repository,branch,base:'main',baseSha:sha}),execute:async()=>{throw Error('GitHub returned HTTP 403.')}}});
+ const f=failing.redeem(failing.issue().code,sid),fp=await failing.turn(f,'Create a branch called test');
+ const said=await failing.confirm(f,extract(fp));
+ assert.match(said,/refused the write/);assert.match(said,/Contents read and write/);assert.doesNotMatch(said,/^Done/);
+ assert.equal(failing.status().status,'failed');assert.match(await failing.turn(f,'Are you done?'),/refused the write/);
+});
+test('an already existing branch is explained',async()=>{
+ const a=createAgent({git:{repository,prepareBranch:async branch=>({kind:'branch',repository,branch,base:'main',baseSha:sha}),execute:async()=>{throw Error('GitHub returned HTTP 422.')}}});
+ const s=a.redeem(a.issue().code,sid),p=await a.turn(s,'Create a branch called test');
+ assert.match(await a.confirm(s,extract(p)),/already exists/);
+});
