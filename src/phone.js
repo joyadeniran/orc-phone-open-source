@@ -6,6 +6,10 @@ export function signatureValid(url,body,signature,token){
  const expected=createHmac('sha1',token).update(url+Object.keys(body).sort().map(k=>k+body[k]).join('')).digest('base64'),a=Buffer.from(expected),b=Buffer.from(signature);
  return a.length===b.length&&timingSafeEqual(a,b);
 }
+// One line per event so a call can be reviewed afterwards in the host's logs. Digit runs are masked,
+// so pairing and confirmation codes never reach the log.
+export const redact=t=>String(t).replace(/\d(?:[\s-]?\d){3,}/g,'[digits]').slice(0,600);
+export function logCall(sid,event,text=''){console.log(JSON.stringify({call:String(sid||'').slice(-6),event,...(text?{text:redact(text)}:{})}))}
 const xml=inner=>'<?xml version="1.0" encoding="UTF-8"?><Response>'+inner+'</Response>';
 const reject=message=>xml('<Say>'+escapeXml(message)+'</Say><Hangup/>');
 export function createPhone({agent,base,auth,number,now=Date.now,voiceId='EXAVITQu4vr4xnSDxMaL'}){
@@ -19,7 +23,8 @@ export function createPhone({agent,base,auth,number,now=Date.now,voiceId='EXAVIT
   if(path!=='/verify')return {status:404,xml:reject('Invalid route.')};
   clean();
   const session=agent.redeem(body.Digits||'',body.CallSid);
-  if(!session)return {status:200,xml:reject('Pairing failed. Generate a new code and call again.')};
+  if(!session){logCall(body.CallSid,'pairing failed',(String(body.Digits||'').length)+' of 16 keypad digits received');return {status:200,xml:reject('Pairing failed. Generate a new code and call again.')};}
+  logCall(body.CallSid,'paired');
   const nonce=randomBytes(32).toString('hex');pending.set(nonce,{session,until:now()+45000});
   return {status:200,xml:xml('<Connect><ConversationRelay url="'+escapeXml(wsOrigin+'/relay')+'" language="en-US" ttsProvider="ElevenLabs" voice="'+escapeXml(voiceId)+'" interruptible="speech" interruptSensitivity="medium" reportInputDuringAgentSpeech="speech" dtmfDetection="true"><Parameter name="relayNonce" value="'+nonce+'"/></ConversationRelay></Connect><Hangup/>')};
  }
@@ -31,9 +36,9 @@ export function createPhone({agent,base,auth,number,now=Date.now,voiceId='EXAVIT
  }
  function bind(ws){
   let s=null,closed=false,epoch=0,digits='',digitTimer,expiryTimer,working=false;
-  const send=text=>{if(!closed&&ws.readyState===1)ws.send(JSON.stringify({type:'text',token:text,last:true}))};
+  const send=text=>{if(!closed&&ws.readyState===1){logCall(s?.callSid,'orc',text);ws.send(JSON.stringify({type:'text',token:text,last:true}))}};
   const setup=setTimeout(()=>ws.close(1008,'Pairing required'),10000);setup.unref?.();
-  const cleanup=()=>{closed=true;epoch++;clearTimeout(setup);clearTimeout(digitTimer);clearTimeout(expiryTimer);if(s)agent.end(s)};
+  const cleanup=()=>{if(!closed&&s)logCall(s.callSid,'call ended');closed=true;epoch++;clearTimeout(setup);clearTimeout(digitTimer);clearTimeout(expiryTimer);if(s)agent.end(s)};
   ws.on('close',cleanup);ws.on('error',cleanup);
   ws.on('message',async raw=>{
    try{
@@ -46,15 +51,15 @@ export function createPhone({agent,base,auth,number,now=Date.now,voiceId='EXAVIT
      send('You are connected to Orc. How can I help?');return;
     }
     if(!agent.valid(s)){ws.close(1008,'Session ended');return;}
-    if(m.type==='interrupt'){epoch++;return;}
+    if(m.type==='interrupt'){logCall(s.callSid,'caller interrupted');epoch++;return;}
     if(m.type==='dtmf'){
      const d=String(m.digit||'');clearTimeout(digitTimer);
      if(d==='*'||d==='#'){digits='';return;}
      if(!/^\d$/.test(d))return;
      digits+=d;digitTimer=setTimeout(()=>{digits=''},10000);digitTimer.unref?.();
-     if(digits.length===4){const code=digits;digits='';clearTimeout(digitTimer);await run(()=>agent.confirm(s,code));}return;
+     if(digits.length===4){logCall(s.callSid,'keypad','four digits entered');const code=digits;digits='';clearTimeout(digitTimer);await run(()=>agent.confirm(s,code));}return;
     }
-    if(m.type==='prompt'&&m.last===true&&typeof m.voicePrompt==='string'&&m.voicePrompt.trim())await run(()=>agent.turn(s,m.voicePrompt));
+    if(m.type==='prompt'&&m.last===true&&typeof m.voicePrompt==='string'&&m.voicePrompt.trim()){logCall(s.callSid,'caller',m.voicePrompt);await run(()=>agent.turn(s,m.voicePrompt));}
    }catch{if(!s)ws.close(1008,'Invalid setup');else send('I could not confirm that request.');}
   });
   async function run(fn){
