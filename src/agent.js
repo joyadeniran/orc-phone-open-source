@@ -1,6 +1,14 @@
 import {randomInt,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {branchValid} from './github.js';
 const equal=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+// Say why an approved action failed, from GitHub's status, without exposing tokens or provider detail.
+export function failure(e){
+ const m=String(e?.message||'');
+ if(/HTTP (?:401|403|404)\b/.test(m))return {status:'failed',message:'GitHub refused the write, so nothing was created. The access token needs Contents read and write permission on this repository.'};
+ if(/HTTP 422\b/.test(m))return {status:'failed',message:'GitHub rejected it, usually because that branch already exists. Nothing new was created.'};
+ if(/^(?:Main|Head) changed/.test(m))return {status:'failed',message:m+' Nothing was created.'};
+ return {status:'uncertain',message:'I could not confirm completion. Check GitHub before retrying.'};
+}
 const digits=n=>String(randomInt(10**n)).padStart(n,'0');
 export function createAgent({git,geminiKey,model='gemini-2.5-flash-lite',fetcher=fetch,now=Date.now}){
  const key=randomBytes(32),hash=(kind,v)=>createHmac('sha256',key).update(kind+':'+v).digest('hex');
@@ -60,7 +68,7 @@ export function createAgent({git,geminiKey,model='gemini-2.5-flash-lite',fetcher
    }
    s.history.push({role:'user',parts:[{text:t}]},{role:'model',parts:[{text:reply.replace(/type (?:\d ){3}\d on your keypad/gi,'type the confirmation code on your keypad')}]});
    s.history=s.history.slice(-10);return reply;
-  }catch{return 'I could not verify that request. Check the repository or try again. No success is confirmed.'}
+  }catch(e){console.error('Orc turn failed: '+String(e?.message||e).slice(0,200));return /HTTP (?:401|403|404)\b/.test(String(e?.message))?'GitHub refused access to the repository. Check the access token.':'I could not verify that request. Check the repository or try again. No success is confirmed.'}
   finally{s.busy=false}
  }
  async function confirm(s,code){
@@ -76,7 +84,7 @@ export function createAgent({git,geminiKey,model='gemini-2.5-flash-lite',fetcher
    s.pending=null; // consume before external request; no automatic retries
    s.last={status:'uncertain',message:'The operation was attempted; check GitHub before retrying.'};
    try{const evidence=await git.execute(p.proposal);s.last={status:'executed',message:evidence.message,evidence};return 'Done. '+evidence.message;}
-   catch{return 'I could not confirm completion. Check GitHub before retrying.';}
+   catch(e){const r=failure(e);console.error('Orc action failed: '+String(e?.message||e).slice(0,200));s.last={status:r.status,message:r.message};return r.message;}
   }finally{s.busy=false}
  }
  return {issue,redeem,valid,end,turn,confirm,revoke(){pairing=null;if(active)end(active)},status(){return active?.last||null}};
