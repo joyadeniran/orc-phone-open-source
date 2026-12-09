@@ -1,0 +1,5 @@
+The Twilio signature verification and ConversationRelay protocol pattern are based on the MIT-licensed Wrong Number gateway, https://github.com/joyadeniran/wrong-number-voice-ai.
+
+Copyright (c) 2026 Wrong Number contributors
+
+The same MIT permission and warranty disclaimer in LICENSE applies to that upstream material. Crost's separate application source is not licensed by this repository.
