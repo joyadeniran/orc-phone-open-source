@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
 import {createAgent} from '../src/agent.js';
-import {createPhone} from '../src/phone.js';
+import {createPhone,redact} from '../src/phone.js';
 import {github} from '../src/github.js';
 const sid='CA'+'a'.repeat(32),repository='demo/lab',base='https://example.org',auth='fixture-only',number='+15555550123',sha='a'.repeat(40);
 const fixture=()=>{
@@ -69,4 +69,9 @@ test('an already existing branch is explained',async()=>{
  const a=createAgent({git:{repository,prepareBranch:async branch=>({kind:'branch',repository,branch,base:'main',baseSha:sha}),execute:async()=>{throw Error('GitHub returned HTTP 422.')}}});
  const s=a.redeem(a.issue().code,sid),p=await a.turn(s,'Create a branch called test');
  assert.match(await a.confirm(s,extract(p)),/already exists/);
+});
+test('call log masks pairing and confirmation codes',()=>{
+ assert.equal(redact('To confirm, type 4 8 2 1 on your keypad.'),'To confirm, type [digits] on your keypad.');
+ assert.equal(redact('code 1234567812345678'),'code [digits]');
+ assert.equal(redact('Create a branch called judge demo 2'),'Create a branch called judge demo 2');
 });
